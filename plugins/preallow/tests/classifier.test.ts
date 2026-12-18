@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing';
 
+import { REVIEW_SYSTEM } from '../hooks/policy.ts';
 import { bash, promptOf, say, toolJudge } from './session.ts';
 import { ALLOW, REVIEW, usageOf, world } from './world.ts';
 
@@ -47,18 +48,30 @@ describe('tool.judge', () => {
     expect((await w.logged(1))[0]).toMatchObject({ event: 'reserved', tool: 'SubagentHandback' });
   });
 
-  test('a call run in the background never reaches the reviewer', async ($, on) => {
-    const w = world($, on);
-    const dev = { command: 'npm run dev', run_in_background: true };
-    expect(await toolJudge($, 'Bash', dev)).toEqual(w.classifier);
-    expect(w.modelCalls).toHaveLength(0);
-    const [line] = await w.logged(1);
-    expect([line!.event, line!.tool, line!.input]).toEqual([
-      'background',
-      'Bash',
-      JSON.stringify(dev),
-    ]);
-  });
+  test(
+    'a blocked background call gets one review with the defaults when settings are empty',
+    { options: { model: '', effort: '' } },
+    async ($, on) => {
+      const w = world($, on, { reply: REVIEW });
+      await toolJudge($, 'Bash', { command: 'make publish', run_in_background: true });
+      expect(w.modelCalls.map(({ model, effort }) => [model, effort])).toEqual([['opus', 'high']]);
+    },
+  );
+
+  test(
+    'the session client receives the configured model and effort unchanged',
+    { options: { model: 'some-model-id', effort: 'some-effort' } },
+    async ($, on) => {
+      const w = world($, on);
+      await toolJudge($, 'Bash', bash('make'));
+      expect(w.modelCalls[0]).toMatchObject({
+        model: 'some-model-id',
+        effort: 'some-effort',
+        systemBlocks: [{ text: REVIEW_SYSTEM, cache: true }],
+      });
+      expect(w.modelCalls[0]!.timeoutMs).toBeGreaterThan(0);
+    },
+  );
 
   test('sandbox commands requesting network grants are left to the classifier', async ($, on) => {
     const w = world($, on);
@@ -105,8 +118,7 @@ describe('tool.judge', () => {
     expect(await toolJudge($, 'Bash', bash('make lint'), { tool_use_id: 't5' })).toEqual(
       w.classifier,
     );
-    // Each review by both stages, then an allow by the first.
-    expect(w.modelCalls).toHaveLength(5);
+    expect(w.modelCalls).toHaveLength(3);
     const lines = await w.logged(5);
     expect(lines.map((line) => [line.event, line.tool_use_id])).toEqual([
       ['reviewed', 't1'],

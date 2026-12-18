@@ -83,8 +83,7 @@ describe('the calling loop', () => {
     await toolJudge($, 'Bash', ENTER);
     w.loop = [turn(CAPTURE), turn(use('c2', 'term capture worker', PROMPT))];
     expect(await toolJudge($, 'Bash', ENTER, { tool_use_id: 't2' })).toEqual(w.classifier);
-    // Both stages, for the first call only.
-    expect(w.modelCalls).toHaveLength(2);
+    expect(w.modelCalls).toHaveLength(1);
     expect((await w.logged(2))[1]!.event).toBe('repeated');
   });
 });

@@ -1,7 +1,7 @@
 {
   "name": "preallow",
-  "version": "0.0.18",
-  "description": "Lets Claude Code auto mode run the steps of the task you gave when its classifier blocks them: auto review allows what is reversible or what you explicitly asked for",
+  "version": "0.0.19",
+  "description": "Reviews tool calls blocked by Claude Code's auto-mode classifier and allows those your task authorizes.",
   "author": {
     "name": "Entwining"
   },
@@ -10,22 +10,12 @@
     "model": {
       "type": "string",
       "title": "Review model",
-      "description": "The model the first reviewer runs on, for every call the auto-mode classifier blocks, passed to the model client as you write it: an alias or a full model id. Leave empty for the plugin's default pair, haiku with a second reviewer on opus. If you set it and leave Escalation model empty, there is no second reviewer."
+      "description": "Model alias or full model ID. Leave empty for opus."
     },
     "effort": {
       "type": "string",
       "title": "Review effort",
-      "description": "How hard the first reviewer thinks, passed to the model client as you write it. Leave empty for the plugin's default."
-    },
-    "escalation_model": {
-      "type": "string",
-      "title": "Escalation model",
-      "description": "The model of a second reviewer for every call the first reviewer did not allow, failures included; it reviews the call again from the start, and its verdict is final. Passed as you write it. Leave empty for opus when Review model is empty too, or for no second reviewer when you set Review model."
-    },
-    "escalation_effort": {
-      "type": "string",
-      "title": "Escalation effort",
-      "description": "How hard the second reviewer thinks, passed to the model client as you write it. Leave empty for the plugin's default. Setting it does not add a second reviewer on its own."
+      "description": "Effort sent to the model client. Leave empty for high."
     }
   }
 }
