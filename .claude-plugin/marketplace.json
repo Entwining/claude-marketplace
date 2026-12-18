@@ -6,7 +6,7 @@
     {
       "name": "preallow",
       "source": "./plugins/preallow",
-      "description": "Runs the steps of the task you gave that the auto-mode classifier blocks: auto review allows what is reversible or what you explicitly asked for"
+      "description": "Reviews tool calls blocked by Claude Code's auto-mode classifier and allows those your task authorizes."
     }
   ]
 }

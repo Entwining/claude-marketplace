@@ -1,8 +1,5 @@
-// Auto review: one policy for every tool, applied by a model to the call and to
-// what the user said. `review` is one stage and takes the model call, the fact
-// reader, and the clock as functions, so an evaluation outside the engine runs
-// the same prompt, parsing, retries, and checks; `stages.ts` binds them to the
-// session for each stage.
+// Replay uses the same prompt, retries and verdict parser as the live hook.
+// Only the model client, fact lookup and clock come from the host.
 
 import type {
   EngineInterface,
@@ -62,17 +59,10 @@ export type ReviewHost = {
 };
 
 const BRIEF_CHARS = 8000;
-// A review that has not answered by then, retries included, answers review,
-// which the second stage, if there is one, reviews again.
 const REVIEW_TIMEOUT_MS = 90_000;
-// A model call that has not answered by then has stalled: one made right
-// after it answers in seconds, so it is cut here and made again instead of
-// holding the tool call for the review's whole time.
+// Leave room to retry a stalled request within the review deadline.
 const CALL_TIMEOUT_MS = 45_000;
-// Empty replies come between replies to prompts of the same size seconds
-// apart, so a call made again shortly after usually gets one. The wait, unlike
-// a model call, counts against the hook's own ten-second budget: a stage waits
-// at most once per round, so both stages together wait at most four times.
+// Unlike model calls, both retry waits count against the hook's ten seconds.
 const RETRY_DELAY_MS = 2000;
 // The API errors the engine says may clear on their own: overload, rate
 // limits, and the server's own failures.

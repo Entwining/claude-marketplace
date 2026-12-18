@@ -1,21 +1,9 @@
 # Claude Marketplace
 
-Claude Code plugins by Entwining, published as the marketplace `entwining-claude-marketplace`.
+[preallow](plugins/preallow) gives tool calls blocked by Claude Code's auto-mode classifier a second look. It can let those calls run without asking you.
 
-## Plugins
+See [installation and risks](plugins/preallow/README.md) before enabling it.
 
-- [`preallow`](plugins/preallow) - Reviews the calls Claude Code's auto-mode classifier blocks with a model. Calls it allows run anyway; other calls keep Claude Code's native approval flow.
+For development, see the [repository instructions](AGENTS.md) and [local checks](docs/development.md).
 
-## Install
-
-```sh
-claude plugin install preallow --marketplace Entwining/claude-marketplace
-```
-
-Start a new session after installing. Third-party marketplace plugins do not update automatically unless you [enable auto-update](plugins/preallow/docs/usage.md#install).
-
-## Development
-
-Contributors [validate and test mods with the pinned Claude Code engine](docs/development.md). [AGENTS.md](AGENTS.md) defines the constraints for changes to the marketplace and its plugins.
-
-Claude Marketplace is released under the [MIT License](LICENSE).
+[MIT License](LICENSE)

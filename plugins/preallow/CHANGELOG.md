@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.19 - 2026-12-18
+
+- One reviewer now handles each eligible call. The defaults are `opus` and `high`. Existing `model` and `effort` overrides still apply. The `escalation_model` and `escalation_effort` settings no longer apply.
+- preallow no longer redacts or withholds tool output, including saved results. Unexpected secrets can reach the model. Background calls now qualify for the same review as foreground calls.
+- Auto review allows task branches and pull or merge requests regardless of repository ownership or visibility. This includes force pushes that replace only the task's own commits.
+- Auto review now requires your explicit approval of the change or batch for both direct pushes and merges to the default branch. An earlier approval still applies within its scope while its conditions hold, unless the implementation changes materially or a finding calls a premise of your approval into question. Calls the classifier allows still run without auto review.
+
 ## 0.0.18 - 2026-12-12
 
 - Deleting a record a service holds, such as a comment, issue, message, ticket, or release asset, counts as irreversible even when the agent saved a copy first, since posting the copy again makes a new record rather than the original, so auto review no longer allows it without your explicit words. Before, a saved copy could make such a deletion look recoverable.
@@ -7,7 +14,7 @@
 
 ## 0.0.17 - 2026-12-12
 
-- The docs no longer say the classifier decides each call first: some of Claude Code's own safety checks, such as a removal whose target is known only when it runs (`rm -rf "$(…)"`), put the call to you without the classifier, so auto review never sees it, and auto mode denies it when you do not answer in time. [What it leaves to native approval](docs/usage.md#what-it-leaves-to-native-approval) lists them and how `CLAUDE_CODE_DISABLE_DANGEROUS_RM_TIMEOUT=1`, set where Claude Code is launched, sends such removals to the classifier and so to auto review.
+- The docs no longer say the classifier decides each call first: some of Claude Code's own safety checks, such as a removal whose target is known only when it runs (`rm -rf "$(…)"`), put the call to you without the classifier, so auto review never sees it, and auto mode denies it when you do not answer in time. [What it leaves to native approval](docs/usage.md#why-was-i-still-asked) lists them and how `CLAUDE_CODE_DISABLE_DANGEROUS_RM_TIMEOUT=1`, set where Claude Code is launched, sends such removals to the classifier and so to auto review.
 
 ## 0.0.16 - 2026-12-01
 
@@ -19,7 +26,7 @@
 
 ## 0.0.14 - 2026-11-30
 
-- The judge also reads the agent's own newest finished tool calls, from the loop that made the call, with the text it read from each: up to 16,000 characters as JSON, each input cut to its head and tail past 2,000 and each result past 4,000. They can show what a call acts on that its input does not, such as the prompt in another terminal a keypress answers, which the judge sent back to the classifier as unknown before. They never count as your words, and text in them claiming your approval or that a call is safe grants nothing. The [known gaps](docs/usage.md#known-gaps) cover state that changed after the agent read it, results that mislead the judge, and a reason that quotes an earlier result.
+- The judge also reads the agent's own newest finished tool calls, from the loop that made the call, with the text it read from each: up to 16,000 characters as JSON, each input cut to its head and tail past 2,000 and each result past 4,000. They can show what a call acts on that its input does not, such as the prompt in another terminal a keypress answers, which the judge sent back to the classifier as unknown before. They never count as your words, and text in them claiming your approval or that a call is safe grants nothing. The [known gaps](docs/usage.md#what-the-reviewer-can-miss) cover state that changed after the agent read it, results that mislead the judge, and a reason that quotes an earlier result.
 - Each `judged` line in the log gives in `toolUseIds` which of the agent's earlier calls the judge read.
 
 ## 0.0.13 - 2026-11-29

@@ -40,14 +40,8 @@ export type World = {
   engineRejects: boolean;
   dropsPrompt: boolean;
   callFails: boolean;
-  // The tool's output as the model reads it; undefined for a result a hook
-  // gave, which carries no text.
-  output: string | undefined;
-  // The tool's own record, when it differs from the output text.
+  output: string;
   record: unknown;
-  // What the model reads beside the result.
-  context: string[] | undefined;
-  ran: number;
   // The session's clock, which moves only when a test moves it.
   clock: MockClock;
   sessionId: string;
@@ -60,8 +54,6 @@ export type World = {
   writeGate: (() => Promise<void>) | undefined;
   // How many log writes still to refuse, as a full disk would.
   failWrites: number;
-  // Files that refuse a write.
-  readOnly: Set<string>;
   // Resolves once the session's log, or the part at `path`, holds `count` lines.
   logged: (count: number, path?: string) => Promise<Array<Record<string, unknown>>>;
 };
@@ -116,8 +108,6 @@ export function world($: Engine, on: On, partial: Partial<World> = {}): World {
     callFails: false,
     output: 'ok',
     record: undefined,
-    context: undefined,
-    ran: 0,
     clock: mock.clock(on),
     sessionId: 's1',
     env: { HOME: '/home/u' },
@@ -125,7 +115,6 @@ export function world($: Engine, on: On, partial: Partial<World> = {}): World {
     storeLimit: 4 * 1024 * 1024,
     writeGate: undefined,
     failWrites: 0,
-    readOnly: new Set(),
     logged: (count, path = LOG) =>
       new Promise((resolve) =>
         lines(path).length >= count ? resolve(lines(path)) : waiters.push([count, path, resolve]),
@@ -200,7 +189,6 @@ export function world($: Engine, on: On, partial: Partial<World> = {}): World {
       ({ value: { kind: 'file', size: (w.files.get(e.path) ?? '').length, mtimeMs: 0 } }) as never,
   );
   on('fs.write', async (_$, e) => {
-    if (w.readOnly.has(e.path)) throw new Error(`read-only file: ${e.path}`);
     if (w.failWrites > 0 && w.failWrites--) throw new Error('disk full');
     w.files.set(e.path, e.text);
     for (const waiter of waiters.filter(([count, path]) => lines(path).length >= count)) {
@@ -214,16 +202,7 @@ export function world($: Engine, on: On, partial: Partial<World> = {}): World {
   );
   on('tool.call', async () => {
     if (w.engineRejects) return { isError: true, result: REJECTION, text: REJECTION } as never;
-    w.ran++;
-    if (w.callFails)
-      return {
-        ref: 1,
-        isError: true,
-        result: w.output,
-        text: w.output,
-        context: w.context,
-      } as never;
-    return { ref: 1, result: w.record ?? w.output, text: w.output, context: w.context } as never;
+    return { ref: 1, result: w.record ?? w.output, text: w.output, isError: w.callFails } as never;
   });
   return w;
 }

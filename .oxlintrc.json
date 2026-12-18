@@ -1,6 +1,5 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "ignorePatterns": ["**/*.generated.ts"],
   "rules": {
     "no-useless-catch": "error",
     "typescript/no-extraneous-class": "error",
