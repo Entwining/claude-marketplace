@@ -13,7 +13,7 @@
     "typecheck:core": "bun scripts/core-types.ts && tsc -p tsconfig.core.json"
   },
   "devDependencies": {
-    "@anthropic-ai/claude-code": "2.1.353",
+    "@anthropic-ai/claude-code": "2.1.357",
     "oxfmt": "0.82.0",
     "oxlint": "1.97.0",
     "typescript": "7.0.2"
