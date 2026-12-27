@@ -6,6 +6,8 @@ In `/config`, set `model` to a model alias or full ID and `effort` to a value it
 
 For automatic updates, open the Marketplaces tab in `/plugin`, select `entwining-claude-marketplace` and choose **Enable auto-update**. Otherwise run `claude plugin update preallow@entwining-claude-marketplace`. Start a new session after updating.
 
+If `claude plugin list` shows `preallow@entwining-mods`, use the old ID to update that copy. Removing the old marketplace can uninstall preallow and delete your saved `model` and `effort` settings.
+
 ## Why did a call run?
 
 First check the [log](#reading-the-log). A classifier allow skips review, even for an action that the [review policy](../hooks/policy.ts) would hold. Only a reviewer allow can replace a classifier block. Background and foreground calls follow the same policy.
