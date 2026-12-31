@@ -3,7 +3,7 @@
   "extends": ["github>Entwining/renovate-config", "schedule:daily"],
   "description": [
     "This repository writes type-prefixed commit subjects itself, so Renovate follows the same convention.",
-    "Claude Code releases most days, so updates are checked daily, and its non-major updates go with the routine group like any other dependency."
+    "Claude Code releases most days, so check daily."
   ],
   "semanticCommits": "enabled",
   "packageRules": [
