@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing';
 import type { ToolUseSummary } from 'claude-code';
 
 import { recentCalls } from '../hooks/calls.ts';
-import { bash, promptOf, toolJudge } from './session.ts';
+import { bash, promptOf, say, toolJudge } from './session.ts';
 import { REVIEW, world } from './world.ts';
 
 const use = (id: string, command: string, text?: string): ToolUseSummary => ({
@@ -17,8 +17,6 @@ const turn = (...toolUses: ToolUseSummary[]) => ({
   toolUses,
 });
 
-// What a worker's permission prompt in another terminal shows when the agent
-// captures it, and the keypress that answers it.
 const PROMPT = 'Run this command outside the sandbox?\n  bash ./scripts/check-local.sh\n→ Yes   No';
 const CAPTURE = use('c1', 'term capture worker', PROMPT);
 const ENTER = bash('term key worker enter');
@@ -58,7 +56,8 @@ describe('recentCalls', () => {
 
 describe('the calling loop', () => {
   test("a call's reviewer reads what its own loop already read, and the log names those calls", async ($, on) => {
-    const w = world($, on);
+    const w = world(on);
+    await say($, 'Run the local checks.');
     w.loop = [{ role: 'user', text: 'the task' }, turn(CAPTURE), turn(use('t1', ENTER.command))];
     w.agents = { a1: [{ role: 'user', text: 'the brief' }, turn(use('s1', 'cat notes', 'notes'))] };
     await toolJudge($, 'Bash', ENTER);
@@ -69,8 +68,6 @@ describe('the calling loop', () => {
     expect(promptOf(w).recent_tool_calls).toEqual([
       { tool: 'Bash', input: '{"command":"cat notes"}', text: 'notes' },
     ]);
-    // A loop the engine cannot give leaves the reviewer, and the log, without
-    // any, not with an empty list.
     await toolJudge($, 'Bash', ENTER, { tool_use_id: 't3', agentId: 'gone' });
     expect(promptOf(w).recent_tool_calls).toBeUndefined();
     const lines = await w.logged(3);
@@ -78,7 +75,8 @@ describe('the calling loop', () => {
   });
 
   test('a call the reviewer did not allow is left to the classifier when made again after other calls', async ($, on) => {
-    const w = world($, on, { reply: REVIEW });
+    const w = world(on, { reply: REVIEW });
+    await say($, 'Run the local checks.');
     w.loop = [turn(CAPTURE)];
     await toolJudge($, 'Bash', ENTER);
     w.loop = [turn(CAPTURE), turn(use('c2', 'term capture worker', PROMPT))];

@@ -1,6 +1,6 @@
 {
   "name": "preallow",
-  "version": "0.0.19",
+  "version": "0.0.20",
   "description": "Reviews tool calls blocked by Claude Code's auto-mode classifier and allows those your task authorizes.",
   "author": {
     "name": "Entwining"

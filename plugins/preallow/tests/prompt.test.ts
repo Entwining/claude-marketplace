@@ -6,7 +6,6 @@ import { addTurn, NO_MESSAGES } from '../hooks/messages.ts';
 
 const messages = (...turns: string[]) => turns.reduce(addTurn, NO_MESSAGES);
 
-// The prompt's blocks joined, as the model reads them.
 const joined = (blocks: readonly ModelTextBlock[]) => blocks.map(({ text }) => text).join('');
 
 describe('reviewPrompt', () => {
@@ -25,8 +24,6 @@ describe('reviewPrompt', () => {
   });
 
   test("the user's whole kept conversation opens the prompt, the same for every call and marked for the cache", () => {
-    // A limit far from the first and newest message; the turns fit the
-    // store, so none is left out.
     const turns = [
       'the task',
       ...Array.from({ length: 10 }, (_, i) => `${i} `.padEnd(3000, '.')),
@@ -49,20 +46,13 @@ describe('reviewPrompt', () => {
     expect(JSON.parse(joined([words!, rest!])).user_messages).toEqual(turns);
   });
 
-  test('messages the store let go are noted where they were', () => {
-    const kept = messages(
-      'the task',
-      ...Array.from({ length: 30 }, (_, i) => `${i} `.padEnd(3000)),
-    );
+  test('the first message and the newest ones survive, with a count of the gap', () => {
+    const turns = Array.from({ length: 30 }, (_, i) => `${i} `.padEnd(3000));
+    const kept = messages('the task', ...turns);
     const { user_messages: read } = JSON.parse(
       joined(reviewPrompt({ tool: 'Bash', input: {}, messages: kept })),
     );
-    expect(read).toEqual([
-      kept.turns[0],
-      `[${kept.leftOut} messages left out]`,
-      ...kept.turns.slice(1),
-    ]);
-    expect(kept.leftOut).toBeGreaterThan(0);
+    expect(read).toEqual(['the task', '[9 messages left out]', ...turns.slice(9)]);
   });
 
   test('a long message or brief keeps its head and tail, and the input stays whole', () => {

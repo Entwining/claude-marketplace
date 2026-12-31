@@ -26,10 +26,8 @@ describe("answers to the agent's question", () => {
       annotations: { [QUESTION]: { notes: 'keep the README in notes' } },
       response: 'and empty the trash',
     };
-    // A hook beneath reworded what the person saw.
     const shown = [{ ...questions[0]!, question: 'Which build directories should go?' }];
-    const w = world($, on, {
-      core: { decision: 'allow' },
+    const w = world(on, {
       record: { questions: shown, ...answered },
     });
     await say($, 'tidy the repository');
@@ -44,16 +42,16 @@ describe("answers to the agent's question", () => {
     });
   });
 
-  test('another tool, a dialog resolved while the person was away, or one that failed holds no answer', async ($, on) => {
-    const w = world($, on, {
-      core: { decision: 'allow' },
+  test('unrelated tools, failed questions and unattended answers grant nothing', async ($, on) => {
+    const w = world(on, {
       record: { questions, answers: { [QUESTION]: 'notes' } },
     });
     await say($, 'tidy the repository');
     await ask($, 'mcp__srv__ask');
-    w.record = { questions, answers: { [QUESTION]: 'notes' }, afkTimeoutMs: 60_000 };
-    await ask($);
     w.callFails = true;
+    await ask($);
+    w.callFails = false;
+    w.record = { questions, answers: { [QUESTION]: 'notes' }, afkTimeoutMs: 60_000 };
     await ask($);
     expect(turnsOf(w)).toEqual(['tidy the repository']);
   });

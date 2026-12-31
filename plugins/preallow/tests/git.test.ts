@@ -42,10 +42,8 @@ describe('git', () => {
     for (const { argv, env, timeoutMs } of runs) {
       expect(argv.slice(0, PREFIX.length)).toEqual(PREFIX);
       expect(READ_ONLY.has(argv[PREFIX.length]!)).toBe(true);
-      // Git's own words for "not a repository" are matched in English.
       expect(env.LC_ALL).toBe('C');
       expect(timeoutMs).toBeGreaterThan(0);
-      // What the reviewer named never reaches git as an option.
       for (const arg of argv.filter((arg) => arg.includes('output')))
         expect(arg.startsWith('-')).toBe(false);
     }
@@ -59,7 +57,6 @@ describe('git', () => {
       },
     });
     await expect(gatherFacts(h, [{ path: '/w/a.txt' }])).rejects.toThrow('exited 128');
-    // Only git's own word puts a path outside any work tree.
     const refused = host({
       'rev-parse --show-toplevel': {
         exitCode: 128,
@@ -68,7 +65,6 @@ describe('git', () => {
       },
     });
     await expect(gatherFacts(refused.h, [{ path: '/w/a.txt' }])).rejects.toThrow('exited 128');
-    // Outside a repository a ref is unknown, not missing.
     const outside = host({
       'rev-parse --verify --quiet main^{commit}': { exitCode: 128, stdout: '' },
     });

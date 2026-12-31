@@ -1,17 +1,8 @@
-// Facts about a ref the reviewer names: its commit, which refs hold it, and
-// what of it no other ref holds.
-
 import type { Host } from './facts.ts';
 import { git, gitOk, isRefName, type Run } from './git.ts';
 import { absolute, iso, sample } from './paths.ts';
 
-// Of the commits only one ref holds, how many have an equivalent patch, the
-// same change with whitespace aside, in the branch the ref follows or in a
-// remote's default branch, where a merged pull request's commits land rebased
-// or cherry-picked; git's config and refs choose them, never the reviewer.
-// Patches compare one commit at a time, so a series squashed into one commit,
-// or a rebase that resolved conflicts, finds none, and merge commits are
-// never compared.
+// git cherry skips merges and can miss patches changed by squashing or conflict resolution.
 async function equivalentPatches(
   run: Run,
   dir: string,
@@ -37,15 +28,14 @@ async function equivalentPatches(
   );
   if (compared.size === 0) return {};
 
-  // A branch's upstream stays configured after its remote branch is gone,
-  // and `git cherry` fails on a ref that does not exist.
+  // A configured upstream can outlive the ref that git cherry needs.
   const existing = (await gitOk(run, dir, ['for-each-ref', '--format=%(refname)', ...compared]))
     .split('\n')
     .filter((name) => compared.has(name));
   const counts = await Promise.all(
     existing.map(async (name) => {
       const lines = (await gitOk(run, dir, ['cherry', name, sha])).split('\n');
-      // `-` marks a commit whose patch the compared ref has.
+      // A minus sign marks an equivalent patch.
       const equivalent = lines.filter(
         (line) => line.startsWith('- ') && onlyHere.has(line.slice(2)),
       );
@@ -60,15 +50,13 @@ export async function refFacts(host: Host, repo: string, ref: string) {
   if (!isRefName(ref)) throw new Error('not a ref name');
 
   const commit = await git(host.run, dir, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
-  // 1 is a missing ref; anything else, such as 128 outside a repository,
-  // says nothing about it.
+  // Only exit 1 means the ref is missing.
   if (commit.exitCode === 1) return { repo: dir, ref, exists: false };
   if (commit.exitCode !== 0) throw new Error(`git rev-parse exited ${commit.exitCode}`);
 
   const sha = commit.stdout.trim();
   const fullName = (await gitOk(host.run, dir, ['rev-parse', '--symbolic-full-name', ref])).trim();
-  // A symbolic ref such as a remote's HEAD is another name for the ref it
-  // points at, not another copy of its commits.
+  // A symbolic ref is an alias for the same copy.
   const holders = (
     await gitOk(host.run, dir, ['for-each-ref', '--contains', sha, '--format=%(refname) %(symref)'])
   )
@@ -87,8 +75,7 @@ export async function refFacts(host: Host, repo: string, ref: string) {
     ...[fullName, ...aliases.map(([name]) => name)]
       .filter(Boolean)
       .map((name) => `--exclude=${name}`),
-    // Every ref but not HEAD, which would count the current branch's commits
-    // as held elsewhere.
+    // Including HEAD would make the current branch look backed up elsewhere.
     '--glob=refs/*',
   ]);
   const unique = new Set(onlyHere.split('\n').filter(Boolean));
@@ -109,10 +96,7 @@ export async function refFacts(host: Host, repo: string, ref: string) {
   };
 }
 
-// A fetch updates the remote refs every worktree shares but writes FETCH_HEAD
-// in the worktree it ran in, so the newest FETCH_HEAD among the main worktree
-// and the linked ones dates the last fetch, which need not have updated the
-// ref asked about.
+// Worktrees share remote refs but have separate FETCH_HEAD files.
 async function lastFetch(host: Host, dir: string): Promise<string> {
   const common = (
     await gitOk(host.run, dir, ['rev-parse', '--path-format=absolute', '--git-common-dir'])

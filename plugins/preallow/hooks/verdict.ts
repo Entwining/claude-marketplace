@@ -1,6 +1,3 @@
-// Reading the reviewer's reply: what counts as an allow, and what a check may
-// ask for.
-
 import { MAX_REQUESTS, type FactRequest } from './facts.ts';
 import { isRefName } from './git.ts';
 
@@ -25,9 +22,7 @@ function factRequest(item: unknown): FactRequest | undefined {
   return undefined;
 }
 
-// The JSON value that ends the reply, a closing code fence aside: the
-// shortest tail that parses. The model sometimes writes a sentence before its
-// verdict; a reply with anything else after the verdict does not parse.
+// The model may put prose before the verdict. Trailing prose can retract it.
 function lastValue(text: string): Record<string, unknown> | undefined {
   const body = text.replace(/\s*(?:```\s*)?$/, '');
   let start = body.length;
@@ -43,9 +38,6 @@ function lastValue(text: string): Record<string, unknown> | undefined {
 
 const VERDICT_FIELD = /"verdict"\s*:\s*"([^"\\]*)"/g;
 
-// Only a reply that ends with a JSON object answering `allow` allows; one
-// answering `check` must list what to check. A reply that states different
-// verdicts along the way has not settled on one.
 export function parseVerdict(text: string): Reply {
   const reply = lastValue(text);
   if (reply === undefined) return { verdict: 'review', reason: 'unparsed reply' };

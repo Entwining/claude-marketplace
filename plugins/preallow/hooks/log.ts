@@ -1,39 +1,37 @@
 import type { EngineInterface } from 'claude-code';
 
-const LOGGED_INPUT_CHARS = 2000;
+// $.fs rewrites the entire part for every line.
+const PART_BYTES = 32 * 1024;
 
-let logTail: Promise<void> = Promise.resolve();
+let tail = Promise.resolve();
+let base = '';
+let part = 0;
 
-// `$.fs` has no append and refuses files over 4 MiB, so a session's log
-// rolls over to a numbered part once a part passes this size.
-const LOG_PART_BYTES = 1_000_000;
-
-// One JSON line per event, under ~/.claude/preallow, one file per
-// session and part. Each line names the engine version, so a change in what
-// the plugin decides can be matched to an engine update.
 export function record($: EngineInterface, entry: Record<string, unknown>): void {
-  logTail = logTail
+  const at = new Date().toISOString();
+  tail = tail
     .then(async () => {
-      // Without HOME the path would be relative, inside the user's project.
-      const home = await $.env.get('HOME');
+      const [home, session, { version }] = await Promise.all([
+        $.env.get('HOME'),
+        $.session.id(),
+        $.session.version(),
+      ]);
+      // A relative path would put private logs in the user's project.
       if (home === undefined) return;
-      const base = `${home}/.claude/preallow/${await $.session.id()}`;
-      let part = 0;
-      let path = `${base}.jsonl`;
-      while ((await $.fs.exists(path)) && (await $.fs.stat(path)).size > LOG_PART_BYTES) {
-        part += 1;
-        path = `${base}.${part}.jsonl`;
+      const file = `${home}/.claude/preallow/${session}`;
+      if (file !== base) {
+        base = file;
+        part = 0;
       }
-      const previous = (await $.fs.exists(path)) ? await $.fs.read(path) : '';
-      const { version } = await $.session.version();
-      await $.fs.write(
-        path,
-        `${previous}${JSON.stringify({ at: new Date().toISOString(), engine: version, ...entry })}\n`,
-      );
+      const line = JSON.stringify({ at, engine: version, ...entry });
+      for (; ; part++) {
+        const path = part === 0 ? `${base}.jsonl` : `${base}.${part}.jsonl`;
+        const exists = await $.fs.exists(path);
+        if (exists && (await $.fs.stat(path)).size >= PART_BYTES) continue;
+        const previous = exists ? await $.fs.read(path) : '';
+        return $.fs.write(path, `${previous}${line}\n`);
+      }
     })
-    // A write that fails, as on a full disk, must not stop the lines after it.
+    // One failed write must not stop later ones.
     .catch(() => {});
 }
-
-export const loggedInput = (input: unknown) =>
-  (JSON.stringify(input) ?? '').slice(0, LOGGED_INPUT_CHARS);
