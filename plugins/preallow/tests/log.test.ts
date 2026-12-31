@@ -6,37 +6,40 @@ import { ENGINE_VERSION, LOG, REJECTION, usageOf, world } from './world.ts';
 const LOG_PART_1 = '/home/u/.claude/preallow/s1.1.jsonl';
 
 describe('the log', () => {
-  test("each call is logged with the classifier's verdict, why, and how long it took, and with the reviewer's verdict and how many of the user's messages it read", async ($, on) => {
+  test('reviewed calls keep both decisions and their evidence, without copying tool input', async ($, on) => {
     const w = world($, on, { classifierMs: 30 });
     await say($, 'set up the build');
     await toolJudge($, 'Bash', bash('make setup'));
     const [line] = await w.logged(1);
-    expect([
-      line!.event,
-      line!.tool,
-      line!.verdict,
-      line!.input,
-      line!.messages,
-      line!.engine,
-    ]).toEqual([
-      'reviewed',
-      'Bash',
-      'allow',
-      '{"command":"make setup"}',
-      { kept: 1, leftOut: 0 },
-      ENGINE_VERSION,
-    ]);
-    const { decision, reason, ms } = line!.classifier as Record<string, unknown>;
-    expect([decision, reason]).toEqual([w.classifier.decision, w.classifier.reason]);
-    expect(ms).toBeGreaterThanOrEqual(30);
-
-    // A line without the reviewer carries the classifier's verdict too.
-    w.classifier = { decision: 'allow', reason: 'synthetic allow' };
-    await toolJudge($, 'Bash', bash('make'), { tool_use_id: 't2' });
-    expect((await w.logged(2))[1]).toMatchObject({
-      event: 'classified',
-      classifier: { decision: 'allow', reason: 'synthetic allow' },
+    expect(line).toMatchObject({
+      event: 'reviewed',
+      tool: 'Bash',
+      verdict: 'allow',
+      messages: { kept: 1, leftOut: 0 },
+      engine: ENGINE_VERSION,
+      classifier: w.classifier,
     });
+    expect((line!.classifier as { ms: number }).ms).toBeGreaterThanOrEqual(30);
+    expect(JSON.stringify(line)).not.toContain('make setup');
+  });
+
+  test('a classifier allow keeps the join keys and timing without the input or routine reason', async ($, on) => {
+    const w = world($, on, { classifier: { decision: 'allow', reason: 'routine' } });
+    await say($, 'Build the project.');
+    expect(await toolJudge($, 'Bash', bash('make'), { agentId: 'a1' })).toEqual(w.classifier);
+    expect(w.modelCalls).toHaveLength(0);
+    const [line] = await w.logged(1);
+    expect(line).toMatchObject({
+      event: 'classified',
+      tool_use_id: 't1',
+      tool: 'Bash',
+      agentId: 'a1',
+      engine: ENGINE_VERSION,
+    });
+    expect(line!.input).toBeUndefined();
+    const { decision, reason, ms } = line!.classifier as Record<string, unknown>;
+    expect([decision, reason]).toEqual(['allow', undefined]);
+    expect(ms).toBeGreaterThanOrEqual(0);
   });
 
   test('a reviewed line carries what each review call cost and the settings it ran on', async ($, on) => {
@@ -106,12 +109,14 @@ describe('the log', () => {
     expect(line!.tool_use_id).toBe('t2');
   });
 
-  test('a full log part rolls over to the next, and a long input is cut', async ($, on) => {
-    const full = `${JSON.stringify({ event: 'reviewed', input: 'x'.repeat(1000) })}\n`.repeat(1000);
+  test('the next line rolls a full log part over and starts fresh in another session', async ($, on) => {
+    const full = `${JSON.stringify({ event: 'reviewed', input: 'x'.repeat(1000) })}\n`.repeat(32);
     const w = world($, on, { files: new Map([[LOG, full]]) });
-    await toolJudge($, 'Bash', bash('x'.repeat(5000)));
-    const [line] = await w.logged(1, LOG_PART_1);
-    expect((line!.input as string).length).toBeLessThanOrEqual(2000);
+    await toolJudge($, 'Bash', bash('make'));
+    expect((await w.logged(1, LOG_PART_1))[0]!.tool_use_id).toBe('t1');
+    w.sessionId = 's2';
+    await toolJudge($, 'Bash', bash('make'), { tool_use_id: 't2' });
+    expect((await w.logged(1, '/home/u/.claude/preallow/s2.jsonl'))[0]!.tool_use_id).toBe('t2');
     expect(w.files.get(LOG)).toBe(full);
   });
 });

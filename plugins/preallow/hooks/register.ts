@@ -2,7 +2,7 @@ import type { ModelEffort, Register, ToolJudgeResult } from 'claude-code';
 
 import { review, reviewCase, reviewPrompt } from './review.ts';
 import { gatherFacts } from './facts.ts';
-import { loggedInput, record } from './log.ts';
+import { record } from './log.ts';
 import { ANSWER_PREFIX, remember } from './messages.ts';
 
 // Tools whose verdict the engine keeps whatever a hook answers: it ignores a
@@ -50,11 +50,7 @@ export const register: Register = (on, options) => {
   on('tool.judge', async ($, e, next) => {
     const started = Date.now();
     const verdict = await next(e);
-    const classifier = {
-      decision: verdict.decision,
-      reason: verdict.reason,
-      ms: Date.now() - started,
-    };
+    const ms = Date.now() - started;
 
     const id = e.tool_use_id;
     const log = (event: string, details: Record<string, unknown> = {}) =>
@@ -63,8 +59,11 @@ export const register: Register = (on, options) => {
         tool_use_id: id,
         agentId: e.agentId,
         tool: e.tool,
-        input: loggedInput(e.input),
-        classifier,
+        classifier: {
+          decision: verdict.decision,
+          reason: event === 'classified' ? undefined : verdict.reason,
+          ms,
+        },
         ...details,
       });
     const leave = (event: string, details?: Record<string, unknown>) => {

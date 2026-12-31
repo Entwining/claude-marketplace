@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.20 - 2027-01-01
+
+- New log entries omit tool inputs and routine classifier allow reasons. Logs rotate in smaller parts.
+
 ## 0.0.19 - 2026-12-18
 
 - One reviewer now handles each eligible call. The defaults are `opus` and `high`. Existing `model` and `effort` overrides still apply. The `escalation_model` and `escalation_effort` settings no longer apply.

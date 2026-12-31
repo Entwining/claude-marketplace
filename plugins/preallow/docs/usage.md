@@ -29,7 +29,9 @@ For removals whose targets are known only at runtime, Claude Code can ask you di
 
 ## Reading the log
 
-Find the call by `tool_use_id` in `~/.claude/preallow/<session-id>.jsonl` and numbered parts such as `<session-id>.1.jsonl`. A call that bypassed the classifier has no judge entry. Treat logs as private. They include up to 2,000 characters of tool input. Reasons and check results can reveal earlier output, paths and refs.
+Look up the transcript's `tool_use_id` in `~/.claude/preallow/<session-id>.jsonl` and numbered parts such as `<session-id>.1.jsonl`. Only calls that reach preallow's `tool.judge` hook can appear here. Check the transcript to see what actually ran.
+
+Since 0.0.20, preallow omits tool inputs and routine classifier allow reasons. Reasons and check results can still reveal private details. Older logs can contain inputs.
 
 - `classifier.decision` records the original answer. `classified` means it allowed the call. `owned`, `reserved` and `network` identify the exceptions above.
 - On a `reviewed` line, read `verdict` and `reason`. A `review` leaves the original decision in place. Check `isAnswered`, `failure` and `retried` before assuming a policy refusal. The reviewer has 90 seconds including checks and retries, at most 45 per request. Missing or conflicting verdicts cannot authorize a call.
