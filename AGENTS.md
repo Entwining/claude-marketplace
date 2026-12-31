@@ -14,7 +14,7 @@ Only the plugin directory ships. Keep runtime files and user documentation insid
 
 ## Pull requests and versions
 
-Keep one commit per PR. Its message becomes the squash commit. Use Conventional Commits with the mod name as scope. Split work that needs multiple commits into separate or stacked PRs.
+Use Conventional Commits with the mod name as scope.
 
 For a change users should receive, update the mod's next `CHANGELOG.md` entry in the same commit. The first change after a release on `main` also increments the patch version in `plugin.json`. Extend that entry until release. Every version change reaches installed users. Stay on 0.0.x until the user declares 1.0.0.
 
