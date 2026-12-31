@@ -1,6 +1,3 @@
-// Replay uses the same prompt, retries and verdict parser as the live hook.
-// Only the model client, fact lookup and clock come from the host.
-
 import type {
   EngineInterface,
   ModelApiError,
@@ -8,6 +5,7 @@ import type {
   ModelCompleteResult,
   ModelTextBlock,
   ModelUsage,
+  ToolJudgeInput,
 } from 'claude-code';
 
 import { recentCalls, type ToolCall } from './calls.ts';
@@ -20,63 +18,46 @@ export type ReviewCase = {
   tool: string;
   input: unknown;
   messages: UserMessages;
-  // For a subagent's call, the brief its parent agent gave it.
+  replyTo?: string;
   brief?: string;
-  // The calling agent's own earlier calls, absent when its loop cannot be read.
   toolCalls?: readonly ToolCall[];
-  // The directory the call's loop runs in.
   cwd?: string;
-  // Answers to the checks the reviewer asked for.
   facts?: unknown;
 };
 
 export type Verdict = {
   verdict: 'allow' | 'review';
   reason: string;
-  // Whether the model answered, false too when the review's time ran out
-  // before the call after a check; when it did not answer, why; and the
-  // failures retried before it.
   isAnswered: boolean;
   failure?: string;
   retried?: string[];
-  // What the reviewer asked to check, and what it was told.
   checks?: readonly FactRequest[];
   facts?: unknown;
-  // What each model call cost.
-  usage: ModelUsage[];
+  usage: Array<ModelUsage & { model?: string }>;
 };
 
 export type ReviewHost = {
-  // One model call; the caller chooses the model, effort, and reply cap.
   complete: (
     request: Pick<ModelCompleteRequest, 'system' | 'prompt' | 'timeoutMs'>,
   ) => Promise<ModelCompleteResult>;
-  // Answers the checks; rejects when the facts cannot be read.
   gather: (requests: readonly FactRequest[]) => Promise<unknown>;
-  // The clock the review's time limit and the wait before a retry run on.
   now: () => Promise<number>;
   sleep: (ms: number) => Promise<void>;
 };
 
 const BRIEF_CHARS = 8000;
 const REVIEW_TIMEOUT_MS = 90_000;
-// Leave room to retry a stalled request within the review deadline.
 const CALL_TIMEOUT_MS = 45_000;
 // Unlike model calls, both retry waits count against the hook's ten seconds.
 const RETRY_DELAY_MS = 2000;
-// The API errors the engine says may clear on their own: overload, rate
-// limits, and the server's own failures.
 const TRANSIENT = new Set<ModelApiError>(['rate_limit', 'overloaded', 'server_error']);
 
-// One JSON document in two blocks. The user's kept words open it, marked for
-// the cache: they stay the same until the user writes again, so later calls
-// and the round after a check read them from the cache, and so does the
-// policy on Bedrock, Vertex, Foundry, or behind a gateway, where a mark in
-// `system` is found only while the prompt opens the same way. The call's
-// fields follow. Joined, the blocks are the document, so text inside a
-// message cannot pose as another field.
+// Some providers cache the system prompt only with a matching prompt prefix.
 export function reviewPrompt(call: ReviewCase): ModelTextBlock[] {
-  const words = { user_messages: keptMessages(call.messages) };
+  const words = {
+    user_messages: keptMessages(call.messages),
+    assistant_message_before_last_user_reply: call.replyTo,
+  };
   const document = JSON.stringify(
     {
       ...words,
@@ -90,18 +71,12 @@ export function reviewPrompt(call: ReviewCase): ModelTextBlock[] {
     null,
     2,
   );
-  // The words' document without its closing `\n}`, where the rest goes on.
   const head = JSON.stringify(words, null, 2).slice(0, -2);
   return [{ text: head, cache: true }, { text: document.slice(head.length) }];
 }
 
-type Run = { deadline: number; usage: ModelUsage[]; retried: string[] };
+type Run = { deadline: number; usage: Verdict['usage']; retried: string[] };
 
-// The model's reply, or why it gave none. A call that failed in a way a later
-// call can get past, or ran out its own time, is made once more while the
-// review's time lasts; one the person cut short or refused for what it asked
-// is not. The engine reports a call cut by its time limit and one cut by the
-// person the same way, so the time it took tells them apart.
 async function ask(
   host: ReviewHost,
   call: ReviewCase,
@@ -120,12 +95,16 @@ async function ask(
         timeoutMs,
       });
     } catch (error) {
-      // The engine refused to send it, as for a model or effort it rejects.
       return { failure: String(error) };
     }
-    run.usage.push(result.usage);
+    run.usage.push(
+      'model' in result && typeof result.model === 'string'
+        ? { ...result.usage, model: result.model }
+        : result.usage,
+    );
     if (result.isAnswered) return parseVerdict(result.text);
 
+    // The engine reports both cancellation and timeout as aborted.
     const timedOut = result.reason === 'aborted' && (await host.now()) - startedAt >= timeoutMs;
     const failure =
       result.reason === 'api-error'
@@ -144,8 +123,6 @@ async function ask(
   }
 }
 
-// One round of checks at most: the reviewer decides with the facts it asked
-// for, and answers review when they cannot be read or still leave it unsure.
 export async function review(call: ReviewCase, host: ReviewHost): Promise<Verdict> {
   const run: Run = { deadline: (await host.now()) + REVIEW_TIMEOUT_MS, usage: [], retried: [] };
   const spent = () => ({
@@ -195,27 +172,48 @@ export async function review(call: ReviewCase, host: ReviewHost): Promise<Verdic
 
 async function loopOf($: EngineInterface, agentId: string | undefined) {
   const rows = await (agentId === undefined
-    ? $.session.messages()
+    ? $.session.messages({ last: 4096 })
     : $.session.messages({ agentId }));
   return Array.isArray(rows) ? rows : undefined;
 }
 
-// What the reviewer reads about a call before any check, and the ids of the
-// earlier calls it reads, for the log.
+async function digest(fields: unknown[]): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify(fields));
+  const hash = await crypto.subtle.digest('SHA-256', bytes);
+  return btoa(String.fromCharCode(...new Uint8Array(hash)));
+}
+
 export async function reviewCase(
   $: EngineInterface,
-  tool: string,
-  input: unknown,
-  agentId: string | undefined,
-): Promise<ReviewCase & { cwd: string; toolUseIds?: string[] }> {
-  const [messages, rows, cwd] = await Promise.all([
-    userMessages($),
-    loopOf($, agentId),
-    // Read inside the hook: a subagent's loop may run in a directory of its own.
-    $.session.cwd(),
-  ]);
-  // A subagent's loop opens with the brief its parent gave it.
+  { tool, input, agentId }: ToolJudgeInput,
+  rejected: ReadonlySet<string>,
+  denied: ReadonlySet<string>,
+) {
+  const key = await digest([tool, input]);
+  if (rejected.has(key)) return 'rerun' as const;
+  const messages = await userMessages($);
+  if (messages.turns.length === 0) return 'skipped' as const;
+  // A subagent can have its own directory and receives its brief as a user row.
+  const [rows, cwd] = await Promise.all([loopOf($, agentId), $.session.cwd()]);
   const brief = agentId === undefined ? undefined : rows?.find((row) => row.role === 'user')?.text;
+  // New observations or a missing proposal must not reopen the same request.
+  const promptDigest = await digest([
+    key,
+    cwd,
+    brief === undefined ? undefined : clip(brief, BRIEF_CHARS),
+    keptMessages(messages),
+    messages.replyToId,
+  ]);
+  if (denied.has(promptDigest)) return 'repeated' as const;
   const recent = rows === undefined ? undefined : recentCalls(rows);
-  return { tool, input, messages, brief, toolCalls: recent?.calls, cwd, toolUseIds: recent?.ids };
+  const main = agentId !== undefined && messages.replyToId ? await loopOf($, undefined) : rows;
+  const replyTo = messages.replyToId
+    ? main?.find((row) => row.role === 'assistant' && row.uuid === messages.replyToId)?.text
+    : undefined;
+  return {
+    key,
+    promptDigest,
+    toolUseIds: recent?.ids,
+    call: { tool, input, messages, replyTo, brief, toolCalls: recent?.calls, cwd },
+  };
 }

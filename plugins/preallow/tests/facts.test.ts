@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing';
 
 import { bash, toolJudge, promptOf, say } from './session.ts';
-import { world } from './world.ts';
+import { usageOf, world } from './world.ts';
 
 describe('facts through the reviewer', () => {
   const CHECK = JSON.stringify({
@@ -11,7 +11,7 @@ describe('facts through the reviewer', () => {
   });
 
   test('the reviewer decides again with what the checks found', async ($, on) => {
-    const w = world($, on, {
+    const w = world(on, {
       replies: [CHECK],
       git: {
         'rev-parse --show-toplevel': { exitCode: 0, stdout: '/w\n' },
@@ -36,5 +36,11 @@ describe('facts through the reviewer', () => {
     const [line] = await w.logged(1);
     expect(line!.checks).toEqual([{ path: '/w' }, { repo: '/w', ref: 'origin/topic' }]);
     expect(line!.facts).toEqual(promptOf(w, 1).facts);
+    const { model, effort } = w.modelCalls[0]!;
+    expect([line!.model, line!.effort, line!.usage]).toEqual([
+      model,
+      effort,
+      [1, 2].map((n) => ({ ...usageOf(n), model: 'resolved-model' })),
+    ]);
   });
 });

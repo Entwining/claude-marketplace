@@ -4,9 +4,9 @@ import { REVIEW_SYSTEM } from '../hooks/policy.ts';
 import { bash, promptOf, say, toolJudge } from './session.ts';
 import { ALLOW, REVIEW, usageOf, world } from './world.ts';
 
-describe('tool.judge', () => {
-  test("a call the classifier denies is reviewed: the reviewer's allow runs it, and its review hands the denial up", async ($, on) => {
-    const w = world($, on);
+describe('classifier decisions', () => {
+  test("only the reviewer's allow replaces a denial", async ($, on) => {
+    const w = world(on);
     await say($, 'set up the build');
     const result = await toolJudge($, 'Bash', bash('make setup'), { approver: 'person' });
     expect(result.decision).toBe('allow');
@@ -17,15 +17,9 @@ describe('tool.judge', () => {
     );
   });
 
-  test('a call the classifier allows is handed up without the reviewer', async ($, on) => {
-    const w = world($, on, { classifier: { decision: 'allow', reason: 'synthetic allow' } });
-    expect(await toolJudge($, 'Bash', bash('make'))).toEqual(w.classifier);
-    expect(w.modelCalls).toHaveLength(0);
-    expect((await w.logged(1))[0]).toMatchObject({ event: 'classified', tool: 'Bash' });
-  });
-
-  test('a call the classifier gave no verdict on is reviewed, and its review hands the ask up', async ($, on) => {
-    const w = world($, on, { classifier: { decision: 'ask', reason: 'synthetic outage' } });
+  test("only the reviewer's allow replaces an ask", async ($, on) => {
+    const w = world(on, { classifier: { decision: 'ask', reason: 'synthetic outage' } });
+    await say($, 'Run the build.');
     expect((await toolJudge($, 'Bash', bash('make'))).decision).toBe('allow');
     w.reply = REVIEW;
     expect(await toolJudge($, 'Bash', bash('make test'), { tool_use_id: 't2' })).toEqual(
@@ -34,14 +28,15 @@ describe('tool.judge', () => {
   });
 
   test('the reviewer answers for every tool', async ($, on) => {
-    const w = world($, on);
+    const w = world(on);
+    await say($, 'Delegate and send the result.');
     expect((await toolJudge($, 'Agent', { prompt: 'do it' })).decision).toBe('allow');
     expect((await toolJudge($, 'mcp__srv__send', { to: 'x' })).decision).toBe('allow');
     expect(w.modelCalls.map((_, i) => promptOf(w, i).tool)).toEqual(['Agent', 'mcp__srv__send']);
   });
 
   test('a tool whose verdict the engine keeps never reaches the reviewer', async ($, on) => {
-    const w = world($, on);
+    const w = world(on);
     w.classifier = { decision: 'deny', reason: 'synthetic reason' };
     expect(await toolJudge($, 'SubagentHandback', {})).toEqual(w.classifier);
     expect(w.modelCalls).toHaveLength(0);
@@ -52,7 +47,8 @@ describe('tool.judge', () => {
     'a blocked background call gets one review with the defaults when settings are empty',
     { options: { model: '', effort: '' } },
     async ($, on) => {
-      const w = world($, on, { reply: REVIEW });
+      const w = world(on, { reply: REVIEW });
+      await say($, 'Publish the build.');
       await toolJudge($, 'Bash', { command: 'make publish', run_in_background: true });
       expect(w.modelCalls.map(({ model, effort }) => [model, effort])).toEqual([['opus', 'high']]);
     },
@@ -62,7 +58,8 @@ describe('tool.judge', () => {
     'the session client receives the configured model and effort unchanged',
     { options: { model: 'some-model-id', effort: 'some-effort' } },
     async ($, on) => {
-      const w = world($, on);
+      const w = world(on);
+      await say($, 'Build the project.');
       await toolJudge($, 'Bash', bash('make'));
       expect(w.modelCalls[0]).toMatchObject({
         model: 'some-model-id',
@@ -74,7 +71,7 @@ describe('tool.judge', () => {
   );
 
   test('sandbox commands requesting network grants are left to the classifier', async ($, on) => {
-    const w = world($, on);
+    const w = world(on);
     for (const tool of ['Bash', 'PowerShell', 'Monitor']) {
       const input = { command: 'curl https://example.com', allowed_domains: ['example.com'] };
       expect(await toolJudge($, tool, input, { tool_use_id: tool })).toEqual(w.classifier);
@@ -89,7 +86,8 @@ describe('tool.judge', () => {
   });
 
   test('empty network grants and search domain filters still reach the reviewer', async ($, on) => {
-    const w = world($, on);
+    const w = world(on);
+    await say($, 'Build and look up the docs.');
     expect((await toolJudge($, 'Bash', { command: 'make', allowed_domains: [] })).decision).toBe(
       'allow',
     );
@@ -101,7 +99,7 @@ describe('tool.judge', () => {
   });
 
   test('a call the reviewer did not allow, made again unchanged, is left to the classifier until the user speaks', async ($, on) => {
-    const w = world($, on, { reply: REVIEW });
+    const w = world(on, { reply: REVIEW });
     await say($, 'tidy the repository');
     const clean = bash('make clean');
     await toolJudge($, 'Bash', clean);
@@ -110,7 +108,6 @@ describe('tool.judge', () => {
     await say($, 'clean it anyway');
     expect((await toolJudge($, 'Bash', clean, { tool_use_id: 't3' })).decision).toBe('allow');
 
-    // So is one the classifier gave no verdict on.
     w.classifier = { decision: 'ask', reason: 'synthetic outage' };
     w.reply = REVIEW;
     await toolJudge($, 'Bash', bash('make lint'), { tool_use_id: 't4' });
@@ -130,7 +127,8 @@ describe('tool.judge', () => {
   });
 
   test('a reviewer that gives no reply leaves the call to the classifier, saying why and what the call cost', async ($, on) => {
-    const w = world($, on, { reply: undefined });
+    const w = world(on, { reply: undefined });
+    await say($, 'Build the project.');
     expect(await toolJudge($, 'Bash', bash('make'))).toEqual(w.classifier);
     const [line] = await w.logged(1);
     expect([line!.verdict, line!.isAnswered, line!.failure, line!.usage]).toEqual([
@@ -142,7 +140,8 @@ describe('tool.judge', () => {
   });
 
   test("an empty reply is asked again after a wait on the session's clock", async ($, on) => {
-    const w = world($, on, { replies: [{ reason: 'empty-reply' }] });
+    const w = world(on, { replies: [{ reason: 'empty-reply' }] });
+    await say($, 'Build the project.');
     const checked = toolJudge($, 'Bash', bash('make'));
     await w.clock.settle();
     expect(w.modelCalls).toHaveLength(1);
@@ -153,7 +152,7 @@ describe('tool.judge', () => {
       true,
       undefined,
       ['empty-reply'],
-      [usageOf(1), usageOf(2)],
+      [usageOf(1), { ...usageOf(2), model: 'resolved-model' }],
     ]);
   });
 });

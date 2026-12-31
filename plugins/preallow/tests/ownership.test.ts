@@ -1,21 +1,23 @@
 import { describe, expect, test } from 'claude-code/testing';
 
-import { bash, toolJudge } from './session.ts';
+import { bash, say, toolJudge } from './session.ts';
 import { world } from './world.ts';
 
 describe('approval ownership', () => {
   test("a host that answers the session's asks, or an organization's ceiling, keeps the classifier's verdict, and it is logged", async ($, on) => {
-    const w = world($, on);
-    const calls: Array<Record<string, unknown>> = [{ approver: 'host' }, { ceiling: 'ask' }];
+    const w = world(on);
+    await say($, 'Build the project.');
+    const calls = [{ approver: 'host' }, { ceiling: 'ask' }, { isCeilingUnread: true }];
     for (const [i, call] of calls.entries())
       expect(await toolJudge($, 'Bash', bash('make'), { tool_use_id: `t${i}`, ...call })).toEqual(
         w.classifier,
       );
     expect(w.modelCalls).toHaveLength(0);
-    const lines = await w.logged(2);
+    const lines = await w.logged(calls.length);
     expect(lines.map((line) => [line.event, line.ownedBy, line[line.ownedBy as string]])).toEqual([
       ['owned', 'approver', 'host'],
       ['owned', 'ceiling', 'ask'],
+      ['owned', 'isCeilingUnread', true],
     ]);
   });
 
@@ -36,7 +38,7 @@ describe('approval ownership', () => {
       ],
     },
     async ($, on) => {
-      const w = world($, on);
+      const w = world(on);
       expect(await toolJudge($, 'Bash', bash('make'))).toEqual({
         decision: 'deny',
         plugin: 'gate',

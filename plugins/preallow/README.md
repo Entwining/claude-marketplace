@@ -1,14 +1,14 @@
 # preallow
 
-When Claude Code's auto-mode classifier blocks a tool call or gives no verdict, preallow can let the call run without asking you. It uses your session's model client. Calls the classifier already allows run unchanged.
+When Claude Code's auto-mode classifier blocks a tool call or gives no verdict, preallow can give it a second look. A reviewer uses your session's model client to decide whether your instructions already authorize the call. If they do, preallow can let it run without interrupting you.
 
-The [review policy](hooks/policy.ts) gives the agent room to take reversible steps toward your goal. It can even allow changes to sandbox or permission settings. It asks for explicit instructions for irreversible effects, including sending messages or deleting the only copy of your work.
+The [review policy](hooks/policy.ts) lets the agent choose reversible steps within your task, including changes to local permissions. Asking for a diagnosis authorizes a report. Asking for a fix authorizes implementation. Sending a message, reading someone else's private data or deleting the only copy of your work requires explicit approval.
 
-In any repository your task uses, the agent can push task branches and open pull or merge requests. A direct push or merge to the default branch needs your explicit approval of that change or batch. **This is a rule for the reviewer.** If the classifier allows a push, preallow cannot stop it.
+The agent can push task branches and open pull or merge requests in any repository your task uses. The reviewer requires explicit approval to merge or push directly to the default branch. **preallow can't stop a call the classifier allows**, even a push to the default branch.
 
 ## Before installing
 
-The reviewer can miss a restriction or misjudge what an action will do. It checks for likely leaks before execution. **Tool output reaches Claude Code unchanged**, including unexpected secrets. Keep sensitive data out of reach with sandbox and permission rules. The [local log](docs/usage.md#reading-the-log) can contain sensitive inputs.
+The reviewer can miss a restriction or misunderstand an action. **Tool output reaches Claude Code unchanged**, including unexpected secrets. Use sandbox and permission rules to restrict access to sensitive data. Keep [local logs](docs/usage.md#reading-the-log) private.
 
 Requires Claude Code 2.1.326 or later.
 

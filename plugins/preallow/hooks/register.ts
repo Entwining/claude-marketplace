@@ -1,52 +1,53 @@
 import type { ModelEffort, Register, ToolJudgeResult } from 'claude-code';
 
-import { review, reviewCase, reviewPrompt } from './review.ts';
+import { review, reviewCase } from './review.ts';
 import { gatherFacts } from './facts.ts';
 import { record } from './log.ts';
 import { ANSWER_PREFIX, remember } from './messages.ts';
 
-// Tools whose verdict the engine keeps whatever a hook answers: it ignores a
-// hook's allow of a subagent's handback, which only the classifier may allow.
-const RESERVED_TOOLS = new Set(['SubagentHandback']);
-
-// The fields of a verdict that name a decider other than the classifier:
-// another plugin's hook. Every field but the decision and its reason is
-// listed, so `bun run typecheck:core` fails on a field the engine adds until
-// it is marked here; a field marked false is read as information and leaves
-// the verdict to auto review.
+// Require an ownership decision for every new verdict field.
 const OWNS_VERDICT = {
   plugin: true,
 } satisfies Record<Exclude<keyof ToolJudgeResult, 'decision' | 'reason'>, boolean>;
 
-// How the engine reports rejecting a hook's allow of a tool only the
-// classifier may allow.
 const ENGINE_REJECTION = 'Only the auto-mode classifier can allow';
 
 export const register: Register = (on, options) => {
   const model = (options.model as string) || 'opus';
   const effort = (options.effort as ModelEffort) || 'high';
 
-  // Only attribute an engine rejection to an allow this plugin gave.
-  const allowedCalls = new Map<string, string>();
+  const allowedCalls = new Map<string, { key: string; agentId?: string }>();
   const rejectedCalls = new Set<string>();
   const deniedCalls = new Set<string>();
 
-  // Only what the user typed authorizes: not a task notification, another
-  // session's message, a channel relay, or a prompt dropped beneath.
+  let previous: { session: string; uuid: string } | undefined;
+  on('turn.complete', async ($, e, next) => {
+    for (const [id, call] of allowedCalls) if (call.agentId === e.agentId) allowedCalls.delete(id);
+    if (e.agentId !== undefined) return next(e);
+    previous = undefined;
+    if (e.reason === 'answer' && e.answer && JSON.stringify(e.answer).length <= 12_000) {
+      const rows = await $.session.messages({ last: 1 });
+      const row = Array.isArray(rows) ? rows.at(-1) : undefined;
+      if (row?.role === 'assistant' && row.uuid && row.text === e.answer)
+        previous = { session: await $.session.id(), uuid: row.uuid };
+    }
+    return next(e);
+  });
+
   on('prompt.submit', async ($, e, next) => {
+    const answer = previous;
+    previous = undefined;
     const result = await next(e);
     if (
       (e.origin.kind === 'composer' || e.origin.kind === 'bridge') &&
       e.isMeta !== true &&
       result.drop === undefined
     ) {
-      await remember($, e.text);
+      await remember($, e.text, e.turnId === undefined && !e.command ? answer : undefined);
     }
     return result;
   });
 
-  // The engine raises this only where auto mode is about to ask its
-  // classifier, and auto review runs only on what the classifier did not allow.
   on('tool.judge', async ($, e, next) => {
     const started = Date.now();
     const verdict = await next(e);
@@ -77,13 +78,14 @@ export const register: Register = (on, options) => {
     if (ownedBy !== undefined) return leave('owned', { ownedBy, [ownedBy]: verdict[ownedBy] });
     if (verdict.decision === 'allow') return leave('classified');
 
-    // A session whose asks a host answers, and a tool an organization caps,
-    // keep their own approval: auto review stands in for neither.
     if (e.approver === 'host') return leave('owned', { ownedBy: 'approver', approver: e.approver });
     if (e.ceiling !== undefined) return leave('owned', { ownedBy: 'ceiling', ceiling: e.ceiling });
-    if (RESERVED_TOOLS.has(e.tool)) return leave('reserved');
+    if ('isCeilingUnread' in e && e.isCeilingUnread === true)
+      return leave('owned', { ownedBy: 'isCeilingUnread', isCeilingUnread: true });
+    // Only the classifier can allow a subagent handback.
+    if (e.tool === 'SubagentHandback') return leave('reserved');
 
-    // A hook allow approves the command, not its network grants.
+    // A hook allow cannot register network grants.
     const domains = (e.input as { allowed_domains?: unknown }).allowed_domains;
     if (
       ['Bash', 'PowerShell', 'Monitor'].includes(e.tool) &&
@@ -92,22 +94,10 @@ export const register: Register = (on, options) => {
     )
       return leave('network');
 
-    const key = `${e.tool} ${JSON.stringify(e.input)}`;
-    if (rejectedCalls.has(key)) return leave('rerun');
-    const { toolUseIds, ...call } = await reviewCase($, e.tool, e.input, e.agentId);
-    // Intervening tool calls cannot grant permission. Exclude them so retrying
-    // an unchanged request cannot win a different verdict. Store only a digest
-    // because a prompt can run to hundreds of kilobytes.
-    const hash = await crypto.subtle.digest(
-      'SHA-256',
-      new TextEncoder().encode(
-        reviewPrompt({ ...call, toolCalls: undefined })
-          .map(({ text }) => text)
-          .join(''),
-      ),
-    );
-    const promptDigest = btoa(String.fromCharCode(...new Uint8Array(hash)));
-    if (deniedCalls.has(promptDigest)) return leave('repeated');
+    const candidate = await reviewCase($, e, rejectedCalls, deniedCalls);
+    if (candidate === 'skipped') return leave(candidate, { reason: 'No user messages' });
+    if (typeof candidate === 'string') return leave(candidate);
+    const { key, promptDigest, toolUseIds, call } = candidate;
     const reviewStarted = Date.now();
     const reviewed = await review(call, {
       complete: (request) => $.model.complete({ ...request, model, effort, maxTokens: 8192 }),
@@ -130,7 +120,11 @@ export const register: Register = (on, options) => {
       sleep: (ms) => $.clock.sleep(ms),
     });
     log('reviewed', {
-      messages: { kept: call.messages.turns.length, leftOut: call.messages.leftOut },
+      messages: {
+        kept: call.messages.turns.length,
+        leftOut: call.messages.leftOut,
+        replyTo: call.replyTo === undefined ? undefined : call.messages.replyToId,
+      },
       toolUseIds,
       model,
       effort,
@@ -141,12 +135,12 @@ export const register: Register = (on, options) => {
       deniedCalls.add(promptDigest);
       return verdict;
     }
-    allowedCalls.set(id, key);
+    // A plugin's $.agent.call leaves no result in the conversation.
+    if (next.origin.plugin === 'engine') allowedCalls.set(id, { key, agentId: e.agentId });
     return { decision: 'allow', reason: `preallow: ${reviewed.reason}` };
   });
 
-  // Keep the questions as shown. Joined labels cannot reliably be split
-  // back into choices. A dialog resolved in the user's absence grants nothing.
+  // Keep the displayed questions because selected labels can contain commas.
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
     const result = await next(e);
     if (result.result === undefined || result.isError === true) return result;
@@ -159,16 +153,26 @@ export const register: Register = (on, options) => {
     return result;
   });
 
-  on('tool.call', async ($, e, next) => {
-    const result = await next(e);
-    const id = e.tool_use_id;
-    const key = allowedCalls.get(id);
-    if (key === undefined) return result;
-    allowedCalls.delete(id);
-    if (result.isError === true && result.text?.startsWith(ENGINE_REJECTION) === true) {
-      rejectedCalls.add(key);
-      record($, { event: 'rejected', tool_use_id: id, reason: result.text.slice(0, 300) });
-    }
-    return result;
-  });
+  // A global tool.call hook disables background web calls and live output.
+  on(
+    'session.append',
+    { door: 'tool-result', message: { content: { is_error: true } } },
+    ($, e, next) => {
+      for (const block of e.message.content) {
+        const id = block.tool_use_id;
+        if (block.type !== 'tool_result' || block.is_error !== true || typeof id !== 'string')
+          continue;
+        const call = allowedCalls.get(id);
+        if (
+          call === undefined ||
+          typeof block.content !== 'string' ||
+          !block.content.startsWith(ENGINE_REJECTION)
+        )
+          continue;
+        rejectedCalls.add(call.key);
+        record($, { event: 'rejected', tool_use_id: id, reason: block.content.slice(0, 300) });
+      }
+      return next(e);
+    },
+  );
 };

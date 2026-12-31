@@ -1,7 +1,3 @@
-// A machine for the facts: a work tree at /w with a remote-tracking ref and a
-// linked worktree that fetched later, a scratch folder outside any
-// repository, and links to it from both.
-
 import type { Host } from '../hooks/facts.ts';
 
 export const STARTED = Date.parse('2026-01-02T00:00:00Z');
@@ -20,8 +16,6 @@ const NOT_A_REPOSITORY = 'fatal: not a git repository (or any of the parent dire
 
 type Run = { argv: readonly string[]; cwd: string; env: Record<string, string>; timeoutMs: number };
 
-// `git` answers by the arguments after the fixed prefix, in the
-// directory a link points at, as the system would run it.
 export function host(
   git: Record<
     string,
@@ -37,13 +31,13 @@ export function host(
     ],
     '/w/build/cache': [{ name: 'notes.txt', kind: 'file', mtimeMs: BEFORE }],
     '/s': [{ name: 'a', kind: 'file', mtimeMs: AFTER }],
-    // Only files, more than the walk reads, so no folder is left unread.
+    // The walk stops mid-list with no subdirectories left.
     '/big': Array.from({ length: 1500 }, (_, i) => ({
       name: `${i}`,
       kind: 'file',
       mtimeMs: AFTER,
     })),
-    // Exactly as many entries as the walk reads, with a folder left unread.
+    // The last entry fills the budget but leaves one subdirectory unread.
     '/full': Array.from({ length: 1000 }, (_, i) => ({
       name: `${i}`,
       kind: i === 0 ? 'dir' : 'file',

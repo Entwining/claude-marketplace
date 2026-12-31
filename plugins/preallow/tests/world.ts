@@ -1,24 +1,12 @@
-// The world beneath the plugin, shared by the tests that drive its hooks.
-
 import { mock } from 'claude-code/testing';
-import type {
-  ModelTextBlock,
-  On,
-  ToolCheckResult,
-  ToolJudgeResult,
-  ToolUseSummary,
-} from 'claude-code';
-import type { Engine, MockClock } from 'claude-code/testing';
+import type { ModelTextBlock, On, ToolJudgeResult, ToolUseSummary } from 'claude-code';
+import type { MockClock } from 'claude-code/testing';
+
+import { PREFIX } from './host.ts';
 
 export type World = {
-  // Core's verdict, and the classifier's on a call core asks about, given
-  // after `classifierMs`.
-  core: ToolCheckResult;
   classifier: ToolJudgeResult;
   classifierMs: number;
-  // The reviewer's reply: its text; undefined answers an API error the engine
-  // classes as an invalid request, and an object answers no text for the
-  // reason it gives. Queued replies are given first, one per model call.
   reply: Reply;
   replies: Reply[];
   modelCalls: Array<{
@@ -28,38 +16,25 @@ export type World = {
     prompt: string;
     timeoutMs?: number;
   }>;
-  // The main loop, and each subagent's, by agent id.
   loop: Row[];
   agents: Record<string, Row[]>;
   files: Map<string, string>;
-  // Answers to `$.process.run`, by the arguments after git's fixed options;
-  // anything else exits 0 with no output.
   git: Record<string, { exitCode: number; stdout: string }>;
-  // Whether the engine rejects a hook's allow, as for a tool only the
-  // classifier may allow.
-  engineRejects: boolean;
   dropsPrompt: boolean;
   callFails: boolean;
-  output: string;
   record: unknown;
-  // The session's clock, which moves only when a test moves it.
   clock: MockClock;
   sessionId: string;
   env: Record<string, string>;
-  // The plugin's store, in insertion order, and how many characters of JSON
-  // it takes before it refuses a write.
   store: Map<string, unknown>;
   storeLimit: number;
-  // Awaited by every store write before it lands.
   writeGate: (() => Promise<void>) | undefined;
-  // How many log writes still to refuse, as a full disk would.
   failWrites: number;
-  // Resolves once the session's log, or the part at `path`, holds `count` lines.
   logged: (count: number, path?: string) => Promise<Array<Record<string, unknown>>>;
 };
 
 type Reply = string | undefined | { reason: string };
-type Row = { role: 'user' | 'assistant'; text: string; toolUses?: ToolUseSummary[] };
+type Row = { role: 'user' | 'assistant'; text: string; uuid?: string; toolUses?: ToolUseSummary[] };
 
 export const ALLOW = JSON.stringify({ reason: 'a reversible step of the task', verdict: 'allow' });
 export const REVIEW = JSON.stringify({
@@ -68,11 +43,7 @@ export const REVIEW = JSON.stringify({
 });
 export const ENGINE_VERSION = '0.0.0-synthetic';
 export const LOG = '/home/u/.claude/preallow/s1.jsonl';
-export const REJECTION =
-  "Only the auto-mode classifier can allow mcp__srv__handoff: an allow of type 'hook' is not the classifier's verdict";
 
-// What the review model's nth call costs, distinct for each call so a usage
-// entry dropped or counted twice shows.
 export const usageOf = (n: number) => ({
   input_tokens: n,
   output_tokens: 10 * n,
@@ -80,11 +51,7 @@ export const usageOf = (n: number) => ({
   cache_creation_input_tokens: 1000 * n,
 });
 
-// The engine's core decision, classifier, model client, tool results and
-// local storage. The testing engine owns the permission check before a mocked
-// tool runs, and `$` is the test's, which raises `tool.judge` through the
-// plugin.
-export function world($: Engine, on: On, partial: Partial<World> = {}): World {
+export function world(on: On, partial: Partial<World> = {}): World {
   const waiters: Array<[number, string, (lines: Array<Record<string, unknown>>) => void]> = [];
   const lines = (path: string) =>
     (w.files.get(path) ?? '')
@@ -93,7 +60,6 @@ export function world($: Engine, on: On, partial: Partial<World> = {}): World {
       .filter(Boolean)
       .map((line) => JSON.parse(line) as Record<string, unknown>);
   const w: World = {
-    core: { decision: 'ask' },
     classifier: { decision: 'deny', reason: 'synthetic classifier denial' },
     classifierMs: 0,
     reply: ALLOW,
@@ -103,10 +69,8 @@ export function world($: Engine, on: On, partial: Partial<World> = {}): World {
     agents: {},
     files: new Map(),
     git: {},
-    engineRejects: false,
     dropsPrompt: false,
     callFails: false,
-    output: 'ok',
     record: undefined,
     clock: mock.clock(on),
     sessionId: 's1',
@@ -122,18 +86,9 @@ export function world($: Engine, on: On, partial: Partial<World> = {}): World {
     ...partial,
   };
   mock.env(on, w.env);
-  on('classic.PermissionRequest', async () => ({
-    decision: { behavior: 'deny', message: 'Synthetic permission denial' },
-  }));
-  // Auto mode puts core's ask about a call to its classifier.
-  on('tool.check', async (_$, e) => {
-    if (w.core.decision !== 'ask' || e.tool_use_id === undefined) return w.core;
-    const { decision, reason } = await $.tool.judge({ ...e, tool_use_id: e.tool_use_id });
-    return { decision, reason };
-  });
+  on('tool.check', async () => ({ decision: 'allow' }));
   on('tool.judge', async () => {
-    // The plugin times the classifier by the wall clock, which the session's
-    // mocked clock does not move.
+    // The mock clock doesn't advance Date.now().
     for (const until = Date.now() + w.classifierMs; Date.now() < until;);
     return w.classifier;
   });
@@ -153,9 +108,13 @@ export function world($: Engine, on: On, partial: Partial<World> = {}): World {
   });
   on('store.keys', async () => ({ value: [...w.store.keys()] }) as never);
   on('session.messages', async (_$, e) => {
-    const { agentId } = (e ?? {}) as { agentId?: string };
+    const { agentId, last } = e;
     const rows = agentId === undefined ? w.loop : w.agents[agentId];
-    const value = rows?.map((row) => ({ toolUses: [], ...row })) ?? { deny: 'unknown agent' };
+    const value = rows
+      ?.slice(-(last ?? 4096))
+      .map(({ uuid, ...row }) => ({ toolUses: [], ...row, uuid: last ? uuid : undefined })) ?? {
+      deny: 'unknown agent',
+    };
     return { value } as never;
   });
   on('model.complete', async (_$, e) => {
@@ -166,7 +125,7 @@ export function world($: Engine, on: On, partial: Partial<World> = {}): World {
       reply === undefined
         ? { isAnswered: false, reason: 'api-error', error: 'invalid_request', status: 400 }
         : typeof reply === 'string'
-          ? { isAnswered: true, text: reply }
+          ? { isAnswered: true, text: reply, model: 'resolved-model' }
           : { isAnswered: false, ...reply };
     return { value: { ...value, usage: usageOf(w.modelCalls.length) } } as never;
   });
@@ -175,7 +134,7 @@ export function world($: Engine, on: On, partial: Partial<World> = {}): World {
   on('session.usage', async () => ({ value: { startedAt: 0 } }) as never);
   on('process.run', async (_$, e) => {
     const { argv } = e as { argv: readonly string[] };
-    const answer = w.git[argv.slice(7).join(' ')] ?? { exitCode: 0, stdout: '' };
+    const answer = w.git[argv.slice(PREFIX.length).join(' ')] ?? { exitCode: 0, stdout: '' };
     return { value: { ...answer, stderr: '', isStdoutTruncated: false } } as never;
   });
   on('fs.exists', async (_$, e) => ({ value: w.files.has(e.path) }));
@@ -197,12 +156,12 @@ export function world($: Engine, on: On, partial: Partial<World> = {}): World {
     }
     return { value: undefined } as never;
   });
+  on('turn.complete', async (_$, e) => ({ text: e.answer }));
   on('prompt.submit', async (_$, e) =>
     w.dropsPrompt ? { drop: 'blocked beneath' } : { text: e.text },
   );
   on('tool.call', async () => {
-    if (w.engineRejects) return { isError: true, result: REJECTION, text: REJECTION } as never;
-    return { ref: 1, result: w.record ?? w.output, text: w.output, isError: w.callFails } as never;
+    return { ref: 1, result: w.record, text: 'ok', isError: w.callFails } as never;
   });
   return w;
 }

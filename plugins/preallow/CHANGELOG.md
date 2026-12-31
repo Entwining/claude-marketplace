@@ -2,7 +2,11 @@
 
 ## 0.0.20 - 2027-01-01
 
-- New log entries omit tool inputs and routine classifier allow reasons. Logs rotate in smaller parts.
+- The reviewer can use the assistant's preceding answer to understand your latest reply, including when a subagent acts on it.
+- The reviewer distinguishes a request to investigate from a request to make changes, checks whose data a read would expose and considers what a permission grant would let another agent do later.
+- When preallow has no user messages or Claude Code can't tell whether a managed deny rule applies, preallow keeps the original decision without calling the reviewer.
+- preallow no longer intercepts every tool call to detect rejected approvals. Claude Code can run web searches and fetches in the background and stream live output where supported.
+- New log entries omit tool inputs and routine classifier allow reasons. Logs rotate in smaller parts and include the resolved model ID for each review request when available.
 
 ## 0.0.19 - 2026-12-18
 

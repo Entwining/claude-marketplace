@@ -1,6 +1,3 @@
-// Facts about a path the reviewer names: whether it exists, how many of its
-// files changed before the session began, and its git status.
-
 import type { Host } from './facts.ts';
 import { git, gitOk } from './git.ts';
 
@@ -19,8 +16,6 @@ const parent = (path: string) => path.replace(/\/[^/]*\/?$/, '') || '/';
 export const iso = (ms: number) => new Date(ms).toISOString();
 export const sample = (items: string[]) => ({ count: items.length, first: items.slice(0, SAMPLE) });
 
-// How many files under a directory changed before the session began, without
-// following links, up to a bound.
 async function walk(host: Host, root: string) {
   let files = 0;
   let older = 0;
@@ -63,8 +58,7 @@ export async function pathFacts(host: Host, path: string) {
   const isDir = stat.kind === 'dir' && !stat.isLink;
   if (isDir) Object.assign(facts, await walk(host, abs));
 
-  // A link's own repository is its parent's: run in the link, git would be
-  // in the directory it points at.
+  // Running Git inside a symlink would inspect the target's repository.
   const dir = isDir ? abs : parent(abs);
   const top = await git(host.run, dir, ['rev-parse', '--show-toplevel']);
   if (top.exitCode !== 0) {
@@ -95,7 +89,7 @@ export async function pathFacts(host: Host, path: string) {
     if (code === '??') untracked.push(name);
     else if (code === '!!') ignored.push(name);
     else changed.push(name);
-    // A rename or copy is followed by the name it came from.
+    // In porcelain -z output a rename or copy consumes a second path.
     if (code.includes('R') || code.includes('C')) i += 1;
   }
 

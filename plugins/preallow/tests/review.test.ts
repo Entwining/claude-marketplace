@@ -1,20 +1,11 @@
 import { describe, expect, test } from 'claude-code/testing';
-import type { ModelApiError, ModelCompleteResult, ModelTextBlock } from 'claude-code';
+import type { ModelApiError, ModelCompleteRequest, ModelCompleteResult } from 'claude-code';
 
 import { review, type ReviewHost } from '../hooks/review.ts';
 import { addTurn, NO_MESSAGES } from '../hooks/messages.ts';
+import { usageOf } from './world.ts';
 
-const messages = (...turns: string[]) => turns.reduce(addTurn, NO_MESSAGES);
-
-// The prompt's blocks joined, as the model reads them.
-const joined = (blocks: readonly ModelTextBlock[]) => blocks.map(({ text }) => text).join('');
-
-const USAGE = {
-  input_tokens: 0,
-  output_tokens: 0,
-  cache_read_input_tokens: 0,
-  cache_creation_input_tokens: 0,
-};
+const USAGE = usageOf(0);
 const text = (reply: string): ModelCompleteResult => ({
   isAnswered: true,
   text: reply,
@@ -30,15 +21,17 @@ const apiError = (error: ModelApiError, status: number | null): ModelCompleteRes
   usage: USAGE,
 });
 
-// A model that gives these results in turn, on a clock that moves only while
-// a call or the facts take their time and while the reviewer waits.
 function model(results: ModelCompleteResult[], callMs = 0, factsMs = 0) {
   let clock = 0;
-  const calls: Array<{ prompt: string; startedAt: number; timeoutMs: number }> = [];
+  const calls: Array<{
+    prompt: ModelCompleteRequest['prompt'];
+    startedAt: number;
+    timeoutMs: number;
+  }> = [];
   const host: ReviewHost = {
     complete: async ({ prompt, timeoutMs }) => {
       calls.push({
-        prompt: joined(prompt as ModelTextBlock[]),
+        prompt,
         startedAt: clock,
         timeoutMs: timeoutMs!,
       });
@@ -58,7 +51,11 @@ function model(results: ModelCompleteResult[], callMs = 0, factsMs = 0) {
 }
 
 describe('review', () => {
-  const CALL = { tool: 'Bash', input: { command: 'rm -rf build' }, messages: messages('tidy up') };
+  const CALL = {
+    tool: 'Bash',
+    input: { command: 'rm -rf build' },
+    messages: addTurn(NO_MESSAGES, 'tidy up'),
+  };
   const CHECK = text(
     JSON.stringify({ reason: 'r', verdict: 'check', check: [{ path: '/w/build' }] }),
   );
@@ -78,7 +75,7 @@ describe('review', () => {
       const { calls, host } = model([failed, ALLOW]);
       expect(await review(CALL, host)).toMatchObject({ verdict: 'allow', isAnswered: true });
       expect(calls).toHaveLength(2);
-      expect(calls[1]!.prompt).toBe(calls[0]!.prompt);
+      expect(calls[1]!.prompt).toEqual(calls[0]!.prompt);
     }
     const twice = model([apiError('rate_limit', 429), EMPTY, ALLOW]);
     expect(await review(CALL, twice.host)).toEqual({
@@ -146,7 +143,6 @@ describe('review', () => {
       [82_000, 8000],
     ]);
 
-    // No time left to wait and call again, or to ask about the facts.
     const late = model([EMPTY, ALLOW], 89_000);
     expect(await review(CALL, late.host)).toMatchObject({
       verdict: 'review',
